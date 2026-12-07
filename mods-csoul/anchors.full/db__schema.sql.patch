@@ -1,0 +1,47 @@
+diff --git a/db/schema.sql b/db/schema.sql
+index 5376ab1..e465b95 100644
+--- a/db/schema.sql
++++ b/db/schema.sql
+@@ -511,7 +511,7 @@ CREATE TABLE IF NOT EXISTS tasks (
+     exploration_id BIGINT NOT NULL UNIQUE
+                      REFERENCES explorations(id) ON DELETE RESTRICT,
+     status         TEXT NOT NULL DEFAULT 'created'
+-                     CHECK (status IN ('created','running','paused','done','failed','timeout')),
++                     CHECK (status IN ('created','running','paused','done','failed','timeout','budget_exhausted')),
+     paused         BOOLEAN NOT NULL DEFAULT false,
+     queued         BOOLEAN NOT NULL DEFAULT false,
+     queued_at      TIMESTAMPTZ,
+@@ -578,6 +578,33 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS autopilot_extensions INTEGER NOT NULL
+ CREATE INDEX IF NOT EXISTS idx_tasks_autopilot ON tasks(created_at DESC)
+     WHERE autopilot AND deleted_at IS NULL;
+ 
++-- ── 任务级「按角色选模型」（v0.4.70-mod.2）──────────────────────────────
++-- 一个任务可以为每个 agent 角色单独钉 LLM 配置（渠道+模型）：目标拆解 goals、
++-- 规划 planner、执行 worker、主 Agent mainagent、报告撰写 reporter、复测 retest。
++-- 未配置的角色沿用原解析链（agent 绑定 → 任务模型链 → 全局配置），所以老任务
++-- 行为完全不变。role 直接复用 agent key，解析处只做一次字符串比对。
++CREATE TABLE IF NOT EXISTS task_role_profiles (
++    task_id    BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
++    role       TEXT NOT NULL,
++    profile_id BIGINT NOT NULL REFERENCES llm_profiles(id) ON DELETE CASCADE,
++    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++    PRIMARY KEY (task_id, role)
++);
++CREATE INDEX IF NOT EXISTS idx_task_role_profiles_task ON task_role_profiles(task_id);
++
++-- ── 任务 Token 预算（v0.4.71 二开）────────────────────────────────────
++-- token_budget_m：任务级 Token 预算，单位 M（1 = 100 万 Token）；0 = 不限。
++-- 口径 = 输入 + 输出 + 缓存读 + 缓存写（llm_usage 账本），与列表页 Tokens 一致。
++-- 预算在 planner/worker 轮次边界检查，超限后任务转入 budget_exhausted 并停止推
++-- 进；调大预算后可重新启动继续，所以它不是终态（不计入 done/failed/timeout）。
++ALTER TABLE tasks ADD COLUMN IF NOT EXISTS token_budget_m INTEGER NOT NULL DEFAULT 0;
++-- 老库的 status 约束是建表时内联的（自动名 tasks_status_check），不含新状态，
++-- 直接写 budget_exhausted 会撞约束。每次启动重建一次，幂等；tasks 表规模小，
++-- 且这段紧跟 schema 幂等重放，锁窗口可以忽略。
++ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_status_check;
++ALTER TABLE tasks ADD CONSTRAINT tasks_status_check
++    CHECK (status IN ('created','running','paused','done','failed','timeout','budget_exhausted'));
++
+ -- 自主推进的决策留痕：开启/关闭、停滞唤醒、deadline 延长、收尾抑制。
+ -- task_id 用 TEXT 与 task_progress/intercept_pending 的约定一致（不做外键，
+ -- 任务硬删除时由 DeleteTaskCascade 清理）。

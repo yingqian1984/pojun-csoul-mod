@@ -1,0 +1,64 @@
+diff --git a/web/src/lib/api.ts b/web/src/lib/api.ts
+index 2643e39..2bccb57 100644
+--- a/web/src/lib/api.ts
++++ b/web/src/lib/api.ts
+@@ -307,6 +307,7 @@ export const api = {
+     timeoutSeconds?: number;
+     seedFirstIntent?: boolean;
+     planHeartbeatSeconds?: number;
++    tokenBudgetM?: number; // 任务 Token 预算（M=100万 Token）;0/省略=不限
+     coverageEnabled?: boolean;
+     interceptRules?: AssetInterceptRuleInput[];
+     authConfig?: TaskAuthConfigInput;
+@@ -322,13 +323,19 @@ export const api = {
+       timeout_seconds: input.timeoutSeconds ?? 0,
+       seed_first_intent: input.seedFirstIntent ?? false,
+       plan_heartbeat_seconds: input.planHeartbeatSeconds ?? 0, // 0 = 后端归一到默认 600(10min)
++      token_budget_m: input.tokenBudgetM ?? 0, // 0 = 不限
+       coverage_enabled: input.coverageEnabled ?? true, // 默认开;false=关闭资产覆盖度功能
+       intercept_rules: input.interceptRules ?? [], // 任务级资产拦截规则
+       // 任务级登录凭据（v0.4.8）：密码/TOTP 只进 DB，API 永不回传。
+       auth_config: input.authConfig?.enabled ? input.authConfig : undefined,
+     }),
+   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
+-  updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
++  updateTask: (id: string, input: { name?: string; pinned?: boolean; tokenBudgetM?: number }) =>
++    patch<Task>(`/tasks/${id}`, {
++      name: input.name,
++      pinned: input.pinned,
++      token_budget_m: input.tokenBudgetM, // undefined 会被 JSON.stringify 丢弃，不会误清空
++    }),
+   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
+   pinTask: (id: string, pinned: boolean) => patch<Task>(`/tasks/${id}`, { pinned }),
+   createTaskCategory: (name: string) => post<TaskCategory>("/task-categories", { name }),
+@@ -716,6 +723,30 @@ export const api = {
+   },
+   // 漏洞链路:该漏洞节点回溯到任务初始节点的子图(节点 + 关系)。
+   findingLineage: (id: string) => get<{ nodes: TaskNode[]; edges: Edge[] }>(`/exploration/findings/${id}/lineage`),
++  // 同根因聚合（v0.4.70-mod.2）：自动聚合靠 report_finding 的 root_cause_key，
++  // 这两条给「合并到其他发现」的人工补口用。
++  findingMergeCandidates: (id: string) =>
++    get<{
++      candidates: {
++        id: string;
++        name: string;
++        vulnclass: string;
++        severity: string;
++        status: string;
++        summary: string;
++        created_at: string;
++      }[];
++    }>(`/exploration/findings/${id}/merge-candidates`).then((r) => r.candidates ?? []),
++  mergeFinding: (id: string, targetId: string, reason?: string) =>
++    post<{ ok: boolean; target_id: string }>(`/exploration/findings/${id}/merge`, {
++      target_id: Number(targetId),
++      reason: reason ?? "",
++    }),
++  // 按角色选模型：role ∈ goals/planner/worker/mainagent/reporter/retest
++  taskRoleModels: (taskId: string) =>
++    get<{ roles: Record<string, number> }>(`/tasks/${taskId}/role-models`).then((r) => r.roles ?? {}),
++  setTaskRoleModels: (taskId: string, roles: Record<string, number>) =>
++    put<{ ok: boolean; roles: Record<string, number> }>(`/tasks/${taskId}/role-models`, { roles }),
+   setFindingStatus: (id: string, status: FindingStatus) => patch<Finding>(`/exploration/findings/${id}`, { status }),
+   setFindingSeverity: (id: string, severity: Severity) => patch<Finding>(`/exploration/findings/${id}`, { severity }),
+   // 一次保存漏洞的名称/类别/严重等级(发现列表行内编辑用),只传出现的字段。

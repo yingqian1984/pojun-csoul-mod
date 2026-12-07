@@ -1,0 +1,13 @@
+diff --git a/web/src/lib/status.ts b/web/src/lib/status.ts
+index eb15975..0b387bb 100644
+--- a/web/src/lib/status.ts
++++ b/web/src/lib/status.ts
+@@ -54,6 +54,8 @@ const task: Record<string, StatusMeta> = {
+   done: { label: "已完成", tone: "green" },
+   failed: { label: "失败", tone: "red" },
+   timeout: { label: "已超时", tone: "amber" },
++  // 预算耗尽：不是终态，调大预算可继续；用 violet 与「已超时」的 amber 区分开。
++  budget_exhausted: { label: "预算耗尽", tone: "violet" },
+ };
+ 
+ const severity: Record<string, StatusMeta> = {

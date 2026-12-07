@@ -1,0 +1,61 @@
+diff --git a/web/src/app/(main)/function/tasks/detail/page.tsx b/web/src/app/(main)/function/tasks/detail/page.tsx
+index 159daab..127fd37 100644
+--- a/web/src/app/(main)/function/tasks/detail/page.tsx
++++ b/web/src/app/(main)/function/tasks/detail/page.tsx
+@@ -37,12 +37,14 @@ import { Spinner } from "@/components/ui/spinner";
+ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+ import { api } from "@/lib/api";
++import { MOD_TEXT } from "@/lib/mod-mark";
+ import type { LLMProfile, Task } from "@/lib/types";
+ 
+ import { AssetsTab } from "./_tabs/assets-tab";
+ import { BroadcastTab } from "./_tabs/broadcast-tab";
+ import { CoverageGraphTab } from "./_tabs/coverage-graph-tab";
+ import { FindingsTab } from "./_tabs/findings-tab";
++import { AttackChainTab } from "./_tabs/attack-chain-tab";
+ import { GraphTab } from "./_tabs/graph-tab";
+ import { InterceptTab } from "./_tabs/intercept-tab";
+ import { OverviewTab } from "./_tabs/overview-tab";
+@@ -50,10 +52,12 @@ import { ReportTab } from "./_tabs/report-tab";
+ import { RetestsTab } from "./_tabs/retests-tab";
+ import { SessionsTab } from "./_tabs/sessions-tab";
+ 
+-const TABS = [
++// mod: true 的标签是二开新增功能，渲染成紫色，和上游功能区分开。
++const TABS: { value: string; label: string; mod?: boolean }[] = [
+   { value: "sessions", label: "会话" },
+   { value: "overview", label: "总览" },
+   { value: "graph", label: "探索链路" },
++  { value: "attack-chain", label: "攻击链", mod: true },
+   { value: "broadcast", label: "播报板" },
+   { value: "findings", label: "发现" },
+   { value: "retests", label: "复测" },
+@@ -462,7 +466,7 @@ function TaskDetailInner() {
+         </div>
+         {/* 手机端第二行：状态/模型/归档（桌面在首行） */}
+         <div className="flex flex-wrap items-center gap-2 sm:hidden">
+-          <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
++          <StatusBadge domain={terminal || budgetStopped ? "task" : "engine"} value={terminal || budgetStopped ? task.status : engineMode} dot />
+           <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+           <span className="inline-flex">{archiveTrigger}</span>
+         </div>
+@@ -472,7 +476,7 @@ function TaskDetailInner() {
+           <TabsList variant="default" className="min-w-max">
+             {TABS.map((t) => (
+               <TabsTrigger key={t.value} value={t.value}>
+-                {t.label}
++                <span className={t.mod ? MOD_TEXT : undefined}>{t.label}</span>
+                 {t.value === "intercept" && interceptPendingCount > 0 && (
+                   <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 font-semibold text-[10px] text-white leading-none">
+                     {interceptPendingCount > 99 ? "99+" : interceptPendingCount}
+@@ -495,6 +499,9 @@ function TaskDetailInner() {
+         <TabsContent value="graph" className="mt-0">
+           <GraphTab taskId={id} />
+         </TabsContent>
++        <TabsContent value="attack-chain" className="mt-0">
++          <AttackChainTab taskId={id} />
++        </TabsContent>
+         <TabsContent value="broadcast" className="mt-0">
+           <BroadcastTab taskId={id} />
+         </TabsContent>

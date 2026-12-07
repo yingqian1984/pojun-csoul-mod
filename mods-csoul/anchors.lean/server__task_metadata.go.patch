@@ -1,0 +1,12 @@
+diff --git a/server/task_metadata.go b/server/task_metadata.go
+index 49f7975..21569b4 100644
+--- a/server/task_metadata.go
++++ b/server/task_metadata.go
+@@ -4,6 +4,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"net/http"
++	"strconv"
+ 	"strings"
+ 	"unicode/utf8"
+ 

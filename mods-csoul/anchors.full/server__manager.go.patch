@@ -1,0 +1,70 @@
+diff --git a/server/manager.go b/server/manager.go
+index 6be78cd..caa1ad5 100644
+--- a/server/manager.go
++++ b/server/manager.go
+@@ -22,6 +22,7 @@ import (
+ 	"github.com/chu0119/pojun/enrich"
+ 	"github.com/chu0119/pojun/guard"
+ 	"github.com/chu0119/pojun/intercept"
++	mitmcenter "github.com/chu0119/pojun/mitm"
+ 	"github.com/chu0119/pojun/traffic"
+ 	"github.com/chu0119/pojun/vulnintel"
+ )
+@@ -60,6 +61,8 @@ type Task struct {
+ 	// 任务级超时(见 docs/任务级超时与收尾设计.md)。DeadlineAt/FirstRunAt 为 unix 秒,0=未设/未运行。
+ 	TimeoutSeconds       int                    `json:"timeout_seconds"`
+ 	PlanHeartbeatSeconds int                    `json:"plan_heartbeat_seconds"` // planner 心跳触发间隔(秒)
++	// TokenBudgetM 任务级 Token 预算（单位 M=100 万 Token）；0=不限。见 server/budget.go。
++	TokenBudgetM int `json:"token_budget_m"`
+ 	CoverageEnabled      bool                   `json:"coverage_enabled"`       // 资产覆盖度功能开关(创建时定,默认开)
+ 	FirstRunAt           int64                  `json:"first_run_at,omitempty"`
+ 	DeadlineAt           int64                  `json:"deadline_at,omitempty"`
+@@ -291,6 +294,7 @@ type Manager struct {
+ 	pg          *pgdb.DB
+ 	assets      *pgdb.AssetStore
+ 	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
++	mitm        *mitmcenter.Center    // MITM 中心（抓包代理 + Repeater + 证据）
+ 	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
+ 	interceptor *intercept.Interceptor // user-configured tool-call interception rules
+ 	vulnintel   *vulnintel.Store       // public CVE/KEV intel store (agent search_vulns reads it)
+@@ -636,6 +640,13 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
+ 			}()
+ 		}
+ 	}
++	// MITM 中心：sidecar SQLite 存储 + CA + 抓包代理，无条件初始化——重放直连目标，
++	// 不依赖记录代理是否开启；监听端口由前端 /api/mitm/proxy/start 按需开关。
++	if mc, err := mitmcenter.Open(context.Background(), filepath.Join(dir, "mitm")); err != nil {
++		log.Printf("[mitm] disabled: %v", err)
++	} else {
++		m.mitm = mc
++	}
+ 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
+ 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
+ 	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
+@@ -1020,6 +1031,7 @@ func (m *Manager) HostTools() []actool.CoreTool {
+ func (m *Manager) Assets() *pgdb.AssetStore  { return m.assets }
+ func (m *Manager) PG() *pgdb.DB              { return m.pg }
+ func (m *Manager) Traffic() *traffic.Traffic { return m.traffic }
++func (m *Manager) Mitm() *mitmcenter.Center  { return m.mitm }
+ 
+ // ProxyAddr returns the egress proxy address agents route target traffic through:
+ //   - capture ON  → the recording MITM proxy (which itself exits via the global
+@@ -1145,6 +1157,9 @@ func (m *Manager) Close() error {
+ 	if m.traffic != nil {
+ 		m.traffic.Close()
+ 	}
++	if m.mitm != nil {
++		m.mitm.Close()
++	}
+ 	return m.pg.Close()
+ }
+ 
+@@ -1183,7 +1198,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
+ 		SourceTaskIDs:  append([]int64(nil), pt.SourceTaskIDs...),
+ 		CompanyIDs:     append([]int64(nil), pt.CompanyIDs...),
+ 		TimeoutSeconds: pt.TimeoutSeconds, PlanHeartbeatSeconds: pt.PlanHeartbeatSeconds,
+-		CoverageEnabled: pt.CoverageEnabled,
++		CoverageEnabled: pt.CoverageEnabled, TokenBudgetM: pt.TokenBudgetM,
+ 		FirstRunAt:      unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
+ 		Store: store, Guard: guard.NewWithInterceptor(ic), notify: make(chan struct{}, 1),
+ 	}

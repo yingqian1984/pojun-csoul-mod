@@ -1,0 +1,164 @@
+diff --git a/web/src/app/(main)/function/tasks/detail/_tabs/coverage-graph-tab.tsx b/web/src/app/(main)/function/tasks/detail/_tabs/coverage-graph-tab.tsx
+index fc08dfa..81a77dc 100644
+--- a/web/src/app/(main)/function/tasks/detail/_tabs/coverage-graph-tab.tsx
++++ b/web/src/app/(main)/function/tasks/detail/_tabs/coverage-graph-tab.tsx
+@@ -25,6 +25,7 @@ import {
+   SheetTitle,
+ } from "@/components/ui/sheet";
+ import { api } from "@/lib/api";
++import { MOD_BTN, MOD_BTN_ACTIVE } from "@/lib/mod-mark";
+ import type { CoverageAssetRef, CoverageAssetRefs, CoverageGraphEdge, CoverageGraphNode } from "@/lib/types";
+ import { cn } from "@/lib/utils";
+ 
+@@ -495,14 +496,58 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
+     fetchGraph();
+   }, [fetchGraph]);
+ 
++  // 点状视图（v0.4.70-mod.2）：默认用小圆点 + 标签，密集资产图比图标节点更容易看清
++  // 全局分布；需要辨认类型时切回图标模式。
++  const [dotMode, setDotMode] = React.useState(true);
++  const [viewFilter, setViewFilter] = React.useState<"all" | "untested" | "tested">("all");
++  const [query, setQuery] = React.useState("");
++  // G6 的节点样式回调在 new Graph 时闭包捕获，而建图只做一次，所以视图模式必须
++  // 走 ref 读取 + 手动 applyData()，否则切换「点状/图标」不会生效。
++  const dotModeRef = React.useRef(dotMode);
++  dotModeRef.current = dotMode;
++
++  // 过滤 + 搜索：命中节点连同它的祖先一起保留，保证树结构不断裂（否则子节点会
++  // 变成没有父节点的孤点，力导向布局会散开）。边只保留两端都在集合里的。
++  const viewData = React.useMemo(() => {
++    if (!data) return null;
++    const q = query.trim().toLowerCase();
++    if (viewFilter === "all" && !q) return data;
++    const parentOf = new Map<string, string>();
++    for (const e of data.edges) if (!parentOf.has(e.src)) parentOf.set(e.src, e.dst);
++    const keep = new Set<string>();
++    for (const n of data.nodes) {
++      const hitQuery =
++        !q ||
++        (n.label || "").toLowerCase().includes(q) ||
++        (n.domain || "").toLowerCase().includes(q) ||
++        (n.root_domain || "").toLowerCase().includes(q) ||
++        (n.ip || "").toLowerCase().includes(q) ||
++        (n.url || "").toLowerCase().includes(q);
++      const hitFilter = viewFilter === "all" || (viewFilter === "tested" ? n.tested : !n.tested);
++      if (!hitQuery || !hitFilter) continue;
++      keep.add(n.key);
++      let p = parentOf.get(n.key);
++      let guard = 0;
++      while (p && guard++ < 128) {
++        keep.add(p);
++        p = parentOf.get(p);
++      }
++    }
++    return {
++      nodes: data.nodes.filter((n) => keep.has(n.key)),
++      edges: data.edges.filter((e) => keep.has(e.src) && keep.has(e.dst)),
++    };
++  }, [data, viewFilter, query]);
++
+   const { renderNodes, renderEdges } = React.useMemo(
+     () =>
+-      data
+-        ? computeVisible(data.nodes, data.edges, expanded)
++      viewData
++        ? computeVisible(viewData.nodes, viewData.edges, expanded)
+         : { renderNodes: [] as RenderNode[], renderEdges: [] as CoverageGraphEdge[] },
+-    [data, expanded],
++    [viewData, expanded],
+   );
+ 
++
+   // 结构签名：只在可见节点/边集合变化时重建图 + 重跑布局，避免无谓抖动。
+   const sig = React.useMemo(
+     () =>
+@@ -531,6 +576,11 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
+     });
+   }, []);
+ 
++  // 视图模式变化 → 重算样式（applyData 会重新求值 size/iconSrc 回调）。
++  React.useEffect(() => {
++    applyData();
++  }, [dotMode, applyData]);
++
+   // 建图（一次）。动态 import 避开 SSR/静态导出期的 window 依赖。
+   React.useEffect(() => {
+     let destroyed = false;
+@@ -545,12 +595,15 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
+         background: "#f0f2f7",
+         node: {
+           style: {
+-            size: (d: unknown) => nd(d).size,
++            // 点状模式把节点缩成小圆点：14~5px 按层级递减，密集图里也能看出
++            // 「公司 → 根域 → 子域 → IP → 服务 → 端点」的层次。
++            size: (d: unknown) => (dotModeRef.current ? Math.max(5, Math.round(nd(d).size * 0.3)) : nd(d).size),
+             fill: (d: unknown) => nodeFill(nd(d)),
+             stroke: (d: unknown) => nodeStroke(nd(d)),
+             lineWidth: (d: unknown) => (nd(d).fold || !nd(d).inScope ? 1 : 1.5),
+             lineDash: (d: unknown) => (nd(d).fold || !nd(d).inScope ? [3, 3] : [0]),
+-            iconSrc: (d: unknown) => (nd(d).fold ? FOLD_ICON : KIND_ICON[nd(d).kind]),
++            iconSrc: (d: unknown) =>
++              dotModeRef.current ? undefined : nd(d).fold ? FOLD_ICON : KIND_ICON[nd(d).kind],
+             iconWidth: (d: unknown) => Math.max(12, nd(d).size * 0.55),
+             iconHeight: (d: unknown) => Math.max(12, nd(d).size * 0.55),
+             labelText: (d: unknown) => nd(d).lbl,
+@@ -660,6 +713,50 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
+             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+           </Button>
+         </div>
++        <div className="flex flex-col gap-1.5 border-border/60 border-b pb-2">
++          <div className="flex gap-1">
++            <Button
++              size="sm"
++              variant="outline"
++              className={`h-6 px-2 text-[11px] ${dotMode ? MOD_BTN_ACTIVE : MOD_BTN}`}
++              onClick={() => setDotMode(true)}
++            >
++              点状
++            </Button>
++            <Button
++              size="sm"
++              variant="outline"
++              className={`h-6 px-2 text-[11px] ${!dotMode ? MOD_BTN_ACTIVE : MOD_BTN}`}
++              onClick={() => setDotMode(false)}
++            >
++              图标
++            </Button>
++            <span className="mx-1 w-px bg-border" />
++            {(
++              [
++                ["all", "全部"],
++                ["untested", "未测"],
++                ["tested", "已测"],
++              ] as const
++            ).map(([v, label]) => (
++              <Button
++                key={v}
++                size="sm"
++                variant="outline"
++                className={`h-6 px-2 text-[11px] ${viewFilter === v ? MOD_BTN_ACTIVE : MOD_BTN}`}
++                onClick={() => setViewFilter(v)}
++              >
++                {label}
++              </Button>
++            ))}
++          </div>
++          <input
++            value={query}
++            onChange={(e) => setQuery(e.target.value)}
++            placeholder="搜索资产 / 域名 / IP（二开）"
++            className="h-7 w-full rounded-md border border-violet-500/40 bg-background px-2 text-[11px] text-violet-700 outline-none placeholder:text-violet-400 focus:ring-1 focus:ring-violet-500 dark:text-violet-300"
++          />
++        </div>
+         <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+           {(Object.keys(kindMeta) as Kind[]).map((k) => {
+             const m = kindMeta[k];
+@@ -690,7 +787,7 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
+           </span>
+         </div>
+         <p className="border-border/60 border-t pt-2 text-muted-foreground/80 leading-relaxed">
+-          力导向布局，可拖拽节点、滚轮缩放；灰色「⋯」是折叠节点，点开可展开更多。
++          力导向布局，可拖拽节点、滚轮缩放；灰色「⋯」是折叠节点，点开可展开更多。过滤与搜索只影响显示，不改变覆盖统计。
+         </p>
+       </div>
+ 

@@ -1,0 +1,26 @@
+diff --git a/server/engine.go b/server/engine.go
+index 1b74ed1..4326f80 100644
+--- a/server/engine.go
++++ b/server/engine.go
+@@ -1160,6 +1160,11 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
+ 		// 不会像之前那样无限期哑火。
+ 		roundCtx, roundCancel := context.WithTimeout(ectx, plannerRoundLimit())
+ 		defer roundCancel()
++		// 预算闸门：一轮规划就是一次「边界」。超预算时这里直接收手，不再唤醒
++		// 新的规划轮——markBudgetExhausted 内部已 Pause 并落库 budget_exhausted。
++		if e.enforceTokenBudget(t) {
++			return
++		}
+ 		log.Printf("[planner] task %s 规划中…(%s 触发)", t.ID, src)
+ 		// round marker: each Plan() is one planner round; emit a boundary so the
+ 		// UI can separate rounds in the transcript (kind='round').
+@@ -1411,6 +1416,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
+ 		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, workCancel)
+ 	}
+ 	e.EndLLMCall(t.ID)
++	// 预算闸门：worker 每跑完一个意图就是一次轮次边界。超预算就停在这里，
++	// 让本次意图按正常的 pause 路径收尾（意图状态、活动留痕都由后续分支处理）。
++	e.enforceTokenBudget(t)
+ 	// model_error 收场 → 额外重跑几次（退避后再试）。仅在意图仍属本 work、任务
+ 	// 未暂停/未终止/未取消【且未进入收尾】时重试；否则让位给对应分支处理(收尾期不
+ 	// 再重试,避免退避挤占其他 worker 的优雅收尾窗口)。

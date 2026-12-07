@@ -1,0 +1,40 @@
+diff --git a/web/src/app/(main)/function/findings/_components/findings-table.tsx b/web/src/app/(main)/function/findings/_components/findings-table.tsx
+index e0e5e79..0294793 100644
+--- a/web/src/app/(main)/function/findings/_components/findings-table.tsx
++++ b/web/src/app/(main)/function/findings/_components/findings-table.tsx
+@@ -86,7 +86,7 @@ export function fmtTime(ts: string) {
+   });
+ }
+ 
+-const COLUMN_COUNT = 9;
++const COLUMN_COUNT = 10;
+ 
+ interface FindingsTableProps {
+   items: Finding[];
+@@ -153,6 +153,7 @@ export function FindingsTable({
+             />
+           </TableHead>
+           <TableHead className="w-8" />
++          <TableHead className="w-24">漏洞 ID</TableHead>
+           <TableHead className="w-20">严重度</TableHead>
+           <TableHead>漏洞名称</TableHead>
+           <TableHead className="hidden w-44 md:table-cell">资产</TableHead>
+@@ -195,6 +196,7 @@ export function FindingsTable({
+                     className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-90")}
+                   />
+                 </TableCell>
++                <TableCell className="font-mono text-muted-foreground text-xs">{f.finding_id || "—"}</TableCell>
+                 <TableCell>
+                   <StatusBadge domain="severity" value={f.severity} dot />
+                 </TableCell>
+@@ -274,7 +276,9 @@ export function FindingsTable({
+                     <span className="text-muted-foreground">—</span>
+                   )}
+                 </TableCell>
+-                <TableCell className="hidden text-muted-foreground text-xs tabular-nums md:table-cell">{fmtTime(f.ts)}</TableCell>
++                <TableCell className="hidden text-muted-foreground text-xs tabular-nums md:table-cell">
++                  {fmtTime(f.ts)}
++                </TableCell>
+                 <TableCell className="hidden md:table-cell" onClick={(e) => e.stopPropagation()}>
+                   <div className="flex items-center gap-1">
+                     {retest ? (

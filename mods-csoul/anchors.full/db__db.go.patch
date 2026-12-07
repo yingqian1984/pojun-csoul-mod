@@ -1,0 +1,58 @@
+diff --git a/db/db.go b/db/db.go
+index dad1219..081741b 100644
+--- a/db/db.go
++++ b/db/db.go
+@@ -320,13 +320,41 @@ ON CONFLICT (name) DO NOTHING`,
+ 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
+ 		return fmt.Errorf("seed asset intercept rules: %w", err)
+ 	}
++	if err := d.migrateRemoveGovAssetRules(); err != nil {
++		return fmt.Errorf("remove builtin gov asset rules: %w", err)
++	}
+ 	return nil
+ }
+ 
++// migrateRemoveGovAssetRules 删除老版本内置的政府站点拦截规则（.gov / .gov.cn）。
++//
++// 起因（二开）：授权项目目标本身包含政务站点，内置的模糊规则会让
++// add_intent / insert_assets 直接命中拦截，任务根本跑不起来。这里只清理
++// builtin=true 且 pattern 恰为 .gov / .gov.cn 的内置行；用户自建的政府相关规则
++// （builtin=false）保持不变。用 setting 做一次性闸门，避免每次启动重复执行。
++func (d *DB) migrateRemoveGovAssetRules() error {
++	const flag = "asset_intercept_gov_rules_removed_v1"
++	if v, _, _ := d.GetSetting(flag); v == "done" {
++		return nil
++	}
++	if _, err := d.Exec(`
++DELETE FROM asset_intercept_rules
++ WHERE builtin = true
++   AND kind = 'fuzzy_domain'
++   AND pattern IN ('.gov', '.gov.cn')`); err != nil {
++		return fmt.Errorf("delete builtin gov rules: %w", err)
++	}
++	return d.SetSetting(flag, "done")
++}
++
+ // seedDefaultAssetInterceptRules inserts the built-in asset blocklist (fuzzy
+-// domain matches for government / education sites) once on first startup. Gated
+-// by a settings flag so a user's later disable/delete is never resurrected on
+-// restart — same policy as the intercept-rule seed.
++// domain matches for education sites) once on first startup. Gated by a settings
++// flag so a user's later disable/delete is never resurrected on restart — same
++// policy as the intercept-rule seed.
++//
++// 二开：政府站点（.gov / .gov.cn）不再默认拦截——授权项目本身就以政务站点为目标，
++// 内置拦截会让 add_intent / insert_assets 全部被拒。如需拦截请自行在「系统 →
++// 资产拦截」里手工新增（builtin=false，不会被迁移删掉）。
+ func (d *DB) seedDefaultAssetInterceptRules() error {
+ 	if v, _, _ := d.GetSetting("asset_intercept_default_rules_v1"); v == "done" {
+ 		return nil
+@@ -336,8 +364,6 @@ func (d *DB) seedDefaultAssetInterceptRules() error {
+ 		pattern string
+ 		note    string
+ 	}{
+-		{"fuzzy_domain", ".gov", "[内置] 政府网站 (.gov)"},
+-		{"fuzzy_domain", ".gov.cn", "[内置] 政府网站 (.gov.cn)"},
+ 		{"fuzzy_domain", ".edu", "[内置] 教育网站 (.edu)"},
+ 		{"fuzzy_domain", ".edu.cn", "[内置] 教育网站 (.edu.cn)"},
+ 	}

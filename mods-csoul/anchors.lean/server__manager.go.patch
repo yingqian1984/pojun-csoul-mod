@@ -1,0 +1,52 @@
+diff --git a/server/manager.go b/server/manager.go
+index 6be78cd..bdbcf57 100644
+--- a/server/manager.go
++++ b/server/manager.go
+@@ -22,6 +22,7 @@ import (
+ 	"github.com/chu0119/pojun/enrich"
+ 	"github.com/chu0119/pojun/guard"
+ 	"github.com/chu0119/pojun/intercept"
++	mitmcenter "github.com/chu0119/pojun/mitm"
+ 	"github.com/chu0119/pojun/traffic"
+ 	"github.com/chu0119/pojun/vulnintel"
+ )
+@@ -291,6 +292,7 @@ type Manager struct {
+ 	pg          *pgdb.DB
+ 	assets      *pgdb.AssetStore
+ 	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
++	mitm        *mitmcenter.Center    // MITM 中心（抓包代理 + Repeater + 证据）
+ 	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
+ 	interceptor *intercept.Interceptor // user-configured tool-call interception rules
+ 	vulnintel   *vulnintel.Store       // public CVE/KEV intel store (agent search_vulns reads it)
+@@ -636,6 +638,13 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
+ 			}()
+ 		}
+ 	}
++	// MITM 中心：sidecar SQLite 存储 + CA + 抓包代理，无条件初始化——重放直连目标，
++	// 不依赖记录代理是否开启；监听端口由前端 /api/mitm/proxy/start 按需开关。
++	if mc, err := mitmcenter.Open(context.Background(), filepath.Join(dir, "mitm")); err != nil {
++		log.Printf("[mitm] disabled: %v", err)
++	} else {
++		m.mitm = mc
++	}
+ 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
+ 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
+ 	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
+@@ -1020,6 +1029,7 @@ func (m *Manager) HostTools() []actool.CoreTool {
+ func (m *Manager) Assets() *pgdb.AssetStore  { return m.assets }
+ func (m *Manager) PG() *pgdb.DB              { return m.pg }
+ func (m *Manager) Traffic() *traffic.Traffic { return m.traffic }
++func (m *Manager) Mitm() *mitmcenter.Center  { return m.mitm }
+ 
+ // ProxyAddr returns the egress proxy address agents route target traffic through:
+ //   - capture ON  → the recording MITM proxy (which itself exits via the global
+@@ -1145,6 +1155,9 @@ func (m *Manager) Close() error {
+ 	if m.traffic != nil {
+ 		m.traffic.Close()
+ 	}
++	if m.mitm != nil {
++		m.mitm.Close()
++	}
+ 	return m.pg.Close()
+ }
+ 

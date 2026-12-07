@@ -1,0 +1,118 @@
+diff --git a/web/src/app/(main)/function/findings/detail/page.tsx b/web/src/app/(main)/function/findings/detail/page.tsx
+index d0c76fb..557dc7b 100644
+--- a/web/src/app/(main)/function/findings/detail/page.tsx
++++ b/web/src/app/(main)/function/findings/detail/page.tsx
+@@ -27,6 +27,7 @@ import { Separator } from "@/components/ui/separator";
+ import { SidebarTrigger } from "@/components/ui/sidebar";
+ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+ import { api } from "@/lib/api";
++import { MOD_BTN } from "@/lib/mod-mark";
+ import { statusMeta } from "@/lib/status";
+ import type { Finding, FindingStatus, Severity, TaskArtifact } from "@/lib/types";
+ 
+@@ -64,6 +65,14 @@ function FindingDetailInner() {
+   const id = searchParams.get("id") ?? "";
+   const contextTaskId = searchParams.get("context_task") ?? "";
+   const [exporting, setExporting] = React.useState(false);
++  // 同根因聚合的人工补口：自动聚合靠 report_finding 的 root_cause_key（同一根因
++  // 的后续影响直接并入首次登记的漏洞），这里处理历史数据与人工判断的重复项。
++  const [mergeOpen, setMergeOpen] = React.useState(false);
++  const [mergeCandidates, setMergeCandidates] = React.useState<
++    { id: string; name: string; vulnclass: string; severity: string; summary: string }[]
++  >([]);
++  const [mergeTarget, setMergeTarget] = React.useState("");
++  const [merging, setMerging] = React.useState(false);
+   const [finding, setFinding] = React.useState<Finding | null>(null);
+   const [loaded, setLoaded] = React.useState(false);
+   const [tab, setTab] = React.useState("overview");
+@@ -134,6 +143,37 @@ function FindingDetailInner() {
+ 
+   const title = finding.name || finding.vulnclass || "未分类";
+ 
++
++  async function openMerge() {
++    if (!finding) return;
++    setMergeOpen(true);
++    setMergeTarget("");
++    try {
++      setMergeCandidates(await api.findingMergeCandidates(finding.id));
++    } catch (e) {
++      toast.error(`加载可合并项失败：${(e as Error).message}`);
++    }
++  }
++
++  async function doMerge() {
++    if (!finding) return;
++    if (!mergeTarget) {
++      toast.error("请选择要并入的目标发现");
++      return;
++    }
++    setMerging(true);
++    try {
++      await api.mergeFinding(finding.id, mergeTarget);
++      toast.success(`已并入 #${mergeTarget}：列表、统计和报告默认只显示主发现，原记录保留用于审计`);
++      setMergeOpen(false);
++      window.location.reload();
++    } catch (e) {
++      toast.error(`合并失败：${(e as Error).message}`);
++    } finally {
++      setMerging(false);
++    }
++  }
++
+   return (
+     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
+       {/* Sticky header */}
+@@ -171,6 +211,11 @@ function FindingDetailInner() {
+           </Button>
+           <StatusBadge domain="severity" value={finding.severity} dot />
+           <StatusBadge domain="finding" value={finding.status} dot />
++          {!finding.inherited && (
++            <Button size="sm" variant="outline" className={MOD_BTN} onClick={() => void openMerge()}>
++              合并到其他发现
++            </Button>
++          )}
+           {finding.inherited && finding.source_task_id && (
+             <Badge variant="outline">来源任务 #{finding.source_task_id} · 只读</Badge>
+           )}
+@@ -361,6 +406,40 @@ function FindingDetailInner() {
+           <FindingLineageView findingId={finding.id} />
+         </TabsContent>
+       </div>
++
++      <Dialog open={mergeOpen} onOpenChange={setMergeOpen}>
++        <DialogContent className="max-w-lg">
++          <DialogHeader>
++            <DialogTitle>合并到其他发现</DialogTitle>
++          </DialogHeader>
++          <div className="space-y-3">
++            <p className="text-muted-foreground text-xs">
++              同一根因（如泄露 JWT、硬编码密钥）导致的重复登记可以合并：合并后列表、统计和报告默认只显示主发现，
++              原始记录保留用于审计。Agent 上报时带同一个 root_cause_key 会自动合并，这里是人工补口。
++            </p>
++            <select
++              className="w-full rounded-md border bg-background px-2 py-2 text-sm"
++              value={mergeTarget}
++              onChange={(e) => setMergeTarget(e.target.value)}
++            >
++              <option value="">选择目标发现…（{mergeCandidates.length} 个可选项）</option>
++              {mergeCandidates.map((c) => (
++                <option key={c.id} value={c.id}>
++                  #{c.id} [{c.severity}] {c.name || c.vulnclass} — {(c.summary || "").slice(0, 50)}
++                </option>
++              ))}
++            </select>
++            <div className="flex justify-end gap-2">
++              <Button variant="outline" onClick={() => setMergeOpen(false)}>
++                取消
++              </Button>
++              <Button onClick={() => void doMerge()} disabled={merging || !mergeTarget}>
++                {merging ? "合并中…" : "确认合并"}
++              </Button>
++            </div>
++          </div>
++        </DialogContent>
++      </Dialog>
+     </Tabs>
+   );
+ }

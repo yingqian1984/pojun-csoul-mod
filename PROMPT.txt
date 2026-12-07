@@ -1,0 +1,42 @@
+附件是「赤血龙骧」二开补丁包（mods-csoul）。请按下面执行，不要自由发挥。
+
+## 你要做的
+
+1. 解压后，先完整读 AGENT_TASK.md（这是任务书，包含步骤、4 个已知冲突的具体解法、冒烟测试清单）。
+2. clone 上游：https://github.com/chu0119/Pojun ，checkout 最新 tag。
+   ——先把 tag 号告诉我，不要直接往下做。
+3. 空跑：
+   mods-csoul/apply.sh <仓库目录> --profile lean --dry-run
+   ——把输出（哪些 ok、哪些 CONFLICT）原样发给我，等我确认。
+4. 确认后真贴：
+   mods-csoul/apply.sh <仓库目录> --profile lean
+   冲突按 AGENT_TASK.md 第 5 节处理，不要按旧结构硬贴。
+5. 校验与构建：
+   mods-csoul/verify.sh <仓库目录>
+   cd <仓库>/web && npm ci && NEXT_EXPORT=1 npx next build
+   cd .. && rm -rf server/webui/dist && mkdir -p server/webui/dist
+   cp -r web/out/. server/webui/dist/
+   CGO_ENABLED=0 go build -tags embedui -ldflags '-s -w' -o dist/pojun ./cmd/pojun
+6. 跑 AGENT_TASK.md 第 7 节的 7 条冒烟测试。
+
+## 硬性约束
+
+- 不要加回 Token 预算 / 漏洞合并的后端实现（上游 v0.4.101+ 已有，本层 lean 档故意删掉）。
+- 不要引入新的 npm / Go 依赖。
+- 不要改上游数据库迁移顺序；不要动 data/、dist/、.env。
+- 上游版本 < v0.4.101 时才用 --profile full。
+- 任何偏离 AGENT_TASK.md 的做法，必须写明原因。
+
+## 汇报格式
+
+1. 目标 tag
+2. dry-run 结果（ok 数 / CONFLICT 列表）
+3. 每个冲突怎么解的（一句话）
+4. git diff --stat（相对上游 tag，正常约 2000 行量级）
+5. 7 条冒烟测试逐条结果
+6. 构建产物路径
+
+## 如果某一步做不了
+
+直接说「做不了 + 原因」（例如：无法访问 GitHub、没有 Go 环境、当前是纯对话环境）。
+不要伪造结果，不要只给代码片段就声称完成。

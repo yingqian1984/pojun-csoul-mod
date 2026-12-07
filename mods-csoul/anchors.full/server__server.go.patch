@@ -1,0 +1,120 @@
+diff --git a/server/server.go b/server/server.go
+index a359a44..ccf5efc 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -775,6 +775,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("POST /api/tasks/{id}/control", s.control)
+ 	mux.HandleFunc("POST /api/tasks/{id}/autopilot", s.taskAutopilot) // 一键自主推进（开关 + 可选恢复）
+ 	mux.HandleFunc("PUT /api/tasks/{id}/llm", s.updateTaskLLMProfiles)
++	mux.HandleFunc("GET /api/tasks/{id}/role-models", s.taskRoleProfilesHandler)
++	mux.HandleFunc("PUT /api/tasks/{id}/role-models", s.taskRoleProfilesHandler)
+ 	mux.HandleFunc("GET /api/tasks/{id}/llm/resolution", s.taskLLMResolutionHandler)
+ 	mux.HandleFunc("POST /api/tasks/{id}/intents/{iid}/control", s.controlIntent)
+ 	mux.HandleFunc("POST /api/tasks/{id}/intents/{iid}/messages", s.sendWorkerMessage)
+@@ -814,6 +816,9 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("GET /api/exploration/findings/{id}/retests", s.listFindingRetests)
+ 	mux.HandleFunc("GET /api/exploration/findings/retests/active", s.listActiveFindingRetests)
+ 	mux.HandleFunc("POST /api/exploration/findings/{id}/retests", s.startFindingRetest)
++	// 同根因聚合：自动聚合走 report_finding 的 root_cause_key；这两条是人工补口。
++	mux.HandleFunc("GET /api/exploration/findings/{id}/merge-candidates", s.findingMergeCandidates)
++	mux.HandleFunc("POST /api/exploration/findings/{id}/merge", s.mergeFinding)
+ 	mux.HandleFunc("PATCH /api/exploration/findings/{id}", s.patchFinding)
+ 	mux.HandleFunc("DELETE /api/exploration/findings/{id}", s.deleteFinding)
+ 	mux.HandleFunc("GET /api/exploration/intents", s.intents)
+@@ -851,6 +856,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("DELETE /api/traffic/all", s.deleteAllTraffic)
+ 	mux.HandleFunc("GET /api/traffic/exchange", s.getTrafficExchange)
+ 	mux.HandleFunc("GET /api/traffic/blob", s.getTrafficBlob)
++	// MITM 中心（Repeater）：/api/mitm/*
++	s.registerMitmRoutes(mux)
+ 	mux.HandleFunc("GET /api/commands", s.pgListCommands)
+ 	mux.HandleFunc("GET /api/commands/stats", s.pgToolStats) // 按工具聚合调用次数
+ 	mux.HandleFunc("GET /api/llm/records", s.pgListLLMRecords)
+@@ -1135,12 +1142,30 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
+ 	list := s.m.List()
+ 	metrics, _ := s.m.PG().TaskListMetricsAll()
+ 	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
++	// 有预算的任务才需要用量：整表批量聚合一次，避免 N 次查询。
++	budgetIDs := make([]string, 0, len(list))
++	for _, t := range list {
++		if t.TokenBudgetM > 0 {
++			budgetIDs = append(budgetIDs, t.ID)
++		}
++	}
++	budgetUsage := map[string]int64{}
++	if len(budgetIDs) > 0 {
++		if u, err := s.m.PG().TokenBudgetTotals(budgetIDs); err == nil {
++			budgetUsage = u
++		}
++	}
+ 	dtos := make([]TaskDTO, 0, len(list))
+ 	for _, t := range list {
+ 		dto := taskDTO(t, s.resolvedTaskStatus(t))
+ 		applyTaskArchiveBlocker(&dto, archiveBlockers)
+ 		metric := metrics[t.ExpID]
+ 		dto.Tokens = tokenTotalDTO(metric.Tokens)
++		// 预算进度用 budgetUsage（按 task_id 批量聚合，与预算闸门口径一致），
++		// 见下方一次批量查询；这里不重复查库。
++		if used, ok := budgetUsage[t.ID]; ok {
++			dto.TokenBudgetUsed = used
++		}
+ 		// prefer the live in-memory heartbeat (fresher) and fall back to the
+ 		// persisted max activity time (survives restarts) for run-duration display.
+ 		dto.LastActivity = metric.LastActivity
+@@ -1167,6 +1192,10 @@ func (s *Server) resolvedTaskStatus(t *Task) string {
+ 	}
+ 	lifecycle := t.lifecycleSnapshot()
+ 	switch {
++	case lifecycle.Status == "budget_exhausted":
++		// 预算耗尽是一个可恢复的业务状态，优先于 paused/created 展示：用户要能
++		// 一眼看出「停下来的原因是预算」，而不是误以为手动暂停。
++		return "budget_exhausted"
+ 	case isTerminalStatus(lifecycle.Status):
+ 		return lifecycle.Status
+ 	case lifecycle.Queued:
+@@ -1600,6 +1629,9 @@ type createTaskReq struct {
+ 	PlanHeartbeatSeconds int      `json:"plan_heartbeat_seconds"`      // planner 心跳触发间隔(秒);0/省略=默认600(10min);下限=默认=600,低于自动抬到600
+ 	SeedFirstIntent      *bool    `json:"seed_first_intent,omitempty"` // 创建时直接下发一条种子意图(内容=描述+目标),让 worker 免等首轮 planner 直接开跑;省略/null=默认关闭,走标准先规划再执行。显式传 true 才开(CTF 常一 work 解决时可省掉开跑前的 planner 轮)。
+ 	CoverageEnabled      *bool    `json:"coverage_enabled,omitempty"`  // 资产覆盖度功能;省略/null=默认开(true)。false=关闭覆盖度计算/展示/自动累积范围+隐藏 add_task_scope/list_untested_assets。company 关联不受影响。
++	// TokenBudgetM 任务级 Token 预算，单位 M（1 = 100 万 Token）；0/省略 = 不限。
++	// 达到预算后任务标记 budget_exhausted 并停止推进，调大后可重启继续。
++	TokenBudgetM int `json:"token_budget_m,omitempty"`
+ 	// InterceptRules 任务级资产拦截/允许规则(创建时录入,存 task_intercept_rules,不进全局表)。
+ 	InterceptRules []taskInterceptRuleReq `json:"intercept_rules,omitempty"`
+ 	// AuthConfig 任务级目标登录凭据（v0.4.8）：worker 先登录再测；创建后可用
+@@ -1626,6 +1658,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
+ 	if req.TimeoutSeconds < 0 {
+ 		req.TimeoutSeconds = 0
+ 	}
++	if req.TokenBudgetM < 0 {
++		writeErr(w, 400, "Token 预算不能为负数（0=不限）")
++		return
++	}
++	if req.TokenBudgetM > db.MaxTokenBudgetM {
++		writeErr(w, 400, fmt.Sprintf("Token 预算过大（上限 %d M）", db.MaxTokenBudgetM))
++		return
++	}
+ 	if len(req.SourceTaskIDs) > db.MaxTaskSourceCount {
+ 		writeErr(w, 400, fmt.Sprintf("关联任务最多选择 %d 个", db.MaxTaskSourceCount))
+ 		return
+@@ -1667,6 +1707,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
+ 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
+ 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds,
+ 		CoverageEnabled: req.CoverageEnabled,
++		TokenBudgetM:    req.TokenBudgetM,
+ 		InterceptRules:  interceptRules,
+ 		AuthConfig:      req.AuthConfig,
+ 	})
+@@ -1895,6 +1936,12 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 	dto := taskDTO(t, s.resolvedTaskStatus(t))
++	// 详情页要画预算进度条，这里补一次真实用量（单任务一次聚合，量级可忽略）。
++	if t.TokenBudgetM > 0 {
++		if used, err := s.m.PG().TokenBudgetTotal(t.ID); err == nil {
++			dto.TokenBudgetUsed = used
++		}
++	}
+ 	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
+ 	applyTaskArchiveBlocker(&dto, archiveBlockers)
+ 	writeJSON(w, 200, dto)

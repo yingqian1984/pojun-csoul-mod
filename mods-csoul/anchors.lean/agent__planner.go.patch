@@ -1,0 +1,30 @@
+diff --git a/agent/planner.go b/agent/planner.go
+index c06a95d..376fb30 100644
+--- a/agent/planner.go
++++ b/agent/planner.go
+@@ -419,10 +419,24 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系
+ 
+ 不重复、不硬凑；但目标未达成、又有未覆盖且更深的打法时，该派就派。简洁、聚焦、高效。`
+ 
++// planningCostPlannerGuidance 是「规划降本」纪律（v0.4.70-mod.2）。
++// 为什么放在系统提示而不是靠工具白名单：planner 手里还有 Bash，硬删工具挡不住
++// 它 curl 一把；把「不要自己抓网页」写成明确纪律，比留个灰色地带更有效。
++// 同时把「态势块优先、别反复读图」写死——配合只读查询 15s 缓存，重复查询既省
++// token 也省图查询。
++const planningCostPlannerGuidance = `
++
++## 规划成本纪律（重要）
++
++- **不要自己抓网页**：不要用 Bash/curl/wget 或任何取页工具去拉取目标的原始 HTML/页面内容。需要页面上的具体信息（表单字段、接口路径、JS 里的密钥、报错细节），把它写成一条意图派给 worker：worker 抓到后会把结论作为 fact 写回，你下一轮直接读事实即可。你的价值在判断方向，不在替 worker 打页面。
++- **态势块优先**：每轮开头先看已经注入的态势摘要（资产计数、frontier、发现、hints）。只有需要更细的信息（某条事实全文、某条意图的产出）时才用 list_facts / node_detail / get_worker_output 精读，不要为了"确认一下"把整张图重读一遍。
++- **同一信息不重复读**：同一任务、同一参数、15 秒内的只读查询会命中缓存直接复用；但重复调用仍然占你的上下文预算，能不查就不查。
++- **写操作会让缓存失效**：新增意图、记录事实、上报漏洞之后，再读图会拿到最新图，不用担心看到旧数据。
++`
+ func plannerSystem(goal, dataDir, workDir string) string {
+ 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
+ 	// 作业硬尾巴（v0.4.63）：漏洞覆盖矩阵/纵深优先 + 授权边界复核。
+-	return body + artifactSpec(workDir) + coverageMatrixPlannerGuidance + scopeVerifyPlannerGuidance + execFacePlannerGuidance
++	return body + artifactSpec(workDir) + coverageMatrixPlannerGuidance + scopeVerifyPlannerGuidance + execFacePlannerGuidance + planningCostPlannerGuidance
+ }
+ 
+ // Plan runs one planning round. emit, if non-nil, receives the planner's execution

@@ -1,0 +1,5 @@
+base repo : https://github.com/chu0119/Pojun
+base tag  : v0.4.70
+187b3538d5c651c69a8d4877deaac7897e3745b4
+Fri Nov 13 16:00:55 2026 +0800
+fix(install): apt 逐包兜底 + catalog 预装三轮重试（弱网下不再丢 git 导致 script 类全挂）（v0.4.70）

@@ -1,0 +1,151 @@
+diff --git a/web/src/app/(main)/function/tasks/detail/page.tsx b/web/src/app/(main)/function/tasks/detail/page.tsx
+index 159daab..41047c2 100644
+--- a/web/src/app/(main)/function/tasks/detail/page.tsx
++++ b/web/src/app/(main)/function/tasks/detail/page.tsx
+@@ -37,12 +37,14 @@ import { Spinner } from "@/components/ui/spinner";
+ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+ import { api } from "@/lib/api";
++import { MOD_TEXT } from "@/lib/mod-mark";
+ import type { LLMProfile, Task } from "@/lib/types";
+ 
+ import { AssetsTab } from "./_tabs/assets-tab";
+ import { BroadcastTab } from "./_tabs/broadcast-tab";
+ import { CoverageGraphTab } from "./_tabs/coverage-graph-tab";
+ import { FindingsTab } from "./_tabs/findings-tab";
++import { AttackChainTab } from "./_tabs/attack-chain-tab";
+ import { GraphTab } from "./_tabs/graph-tab";
+ import { InterceptTab } from "./_tabs/intercept-tab";
+ import { OverviewTab } from "./_tabs/overview-tab";
+@@ -50,10 +52,12 @@ import { ReportTab } from "./_tabs/report-tab";
+ import { RetestsTab } from "./_tabs/retests-tab";
+ import { SessionsTab } from "./_tabs/sessions-tab";
+ 
+-const TABS = [
++// mod: true 的标签是二开新增功能，渲染成紫色，和上游功能区分开。
++const TABS: { value: string; label: string; mod?: boolean }[] = [
+   { value: "sessions", label: "会话" },
+   { value: "overview", label: "总览" },
+   { value: "graph", label: "探索链路" },
++  { value: "attack-chain", label: "攻击链", mod: true },
+   { value: "broadcast", label: "播报板" },
+   { value: "findings", label: "发现" },
+   { value: "retests", label: "复测" },
+@@ -364,14 +368,21 @@ function TaskDetailInner() {
+   }
+ 
+   const completed = task.status === "done";
++  // 预算耗尽不是终态（调大预算后可恢复），但它是「停下来的原因」：徽标要显示
++  // 「预算耗尽」而不是退化成「已暂停」，控制按钮也要允许恢复。
++  const budgetStopped = task.status === "budget_exhausted";
++  const pausedLike = paused || budgetStopped;
+   const terminal = ["done", "failed", "timeout"].includes(task.status);
+-  const archiveLifecycleEligible = terminal || paused || task.status === "paused";
++  const archiveLifecycleEligible = terminal || pausedLike;
+   const canArchive = archiveLifecycleEligible && !task.archive_blocked_by_task_id;
+   let archiveDisabledReason = task.queued ? "排队中的任务必须先暂停" : "运行中的任务必须先暂停";
+   if (archiveLifecycleEligible && task.archive_blocked_by_task_id) {
+     archiveDisabledReason = `任务被未归档任务 #${task.archive_blocked_by_task_id} 直接继承，请先归档依赖任务`;
+   }
+-  const engineMode = paused ? "paused" : (task.engine_mode ?? "idle");
++  const engineMode = pausedLike ? "paused" : (task.engine_mode ?? "idle");
++  const budgetLimit = (task.token_budget_m ?? 0) * 1_000_000;
++  const budgetPct =
++    budgetLimit > 0 ? Math.min(100, Math.round(((task.token_budget_used ?? 0) / budgetLimit) * 100)) : 0;
+   let controlVariant: "default" | "secondary" | "outline" = "outline";
+   let controlIcon = <PauseIcon data-icon="inline-start" />;
+   let controlLabel = "暂停";
+@@ -379,11 +390,30 @@ function TaskDetailInner() {
+     controlVariant = "secondary";
+     controlIcon = <CheckIcon data-icon="inline-start" />;
+     controlLabel = completed ? "已完成" : "已结束";
+-  } else if (paused) {
++  } else if (pausedLike) {
+     controlVariant = "default";
+     controlIcon = <PlayIcon data-icon="inline-start" />;
+     controlLabel = "恢复";
+   }
++  // 调整 Token 预算：0 = 不限。改大之后点「恢复」即可从 budget_exhausted 继续跑；
++  // 这里不自动恢复——是否续跑交给用户显式决定。
++  async function editTokenBudget() {
++    const t = task;
++    if (!t) return;
++    const raw = window.prompt(
++      "Token 预算（M，1M = 100 万 Token；填 0 = 不限）",
++      String(t.token_budget_m ?? 0),
++    );
++    if (raw === null) return;
++    const next = Math.max(0, Math.floor(Number(raw) || 0));
++    try {
++      await api.updateTask(t.id, { tokenBudgetM: next });
++      toast.success("Token 预算已更新");
++      load();
++    } catch (e) {
++      toast.error(`更新失败：${(e as Error).message}`);
++    }
++  }
+   const archiveTrigger = (
+     <Button
+       size="icon-sm"
+@@ -417,7 +447,32 @@ function TaskDetailInner() {
+             <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+           </span>
+           <span className="hidden sm:inline-flex">
+-            <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
++            <StatusBadge domain={terminal || budgetStopped ? "task" : "engine"} value={terminal || budgetStopped ? task.status : engineMode} dot />
++          {!!task.token_budget_m && (
++            <span
++              className="hidden items-center gap-1 text-xs sm:inline-flex"
++              title={`已用 ${task.token_budget_used ?? 0} / 上限 ${budgetLimit} Token（二开功能）`}
++            >
++              <span className="text-violet-600 dark:text-violet-400">预算</span>
++              <span
++                className={
++                  budgetPct >= 80
++                    ? "font-medium text-amber-600 tabular-nums dark:text-amber-400"
++                    : "text-violet-600 tabular-nums dark:text-violet-400"
++                }
++              >
++                {budgetPct}%
++              </span>
++              <span className="text-violet-500/80 dark:text-violet-400/80">/ {task.token_budget_m}M</span>
++              <button
++                type="button"
++                className="text-violet-600 underline decoration-dotted underline-offset-2 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300"
++                onClick={() => void editTokenBudget()}
++              >
++                改
++              </button>
++            </span>
++          )}
+           </span>
+           <span className="hidden sm:inline-flex">{canArchive ? (
+             <AlertDialog>
+@@ -462,7 +517,7 @@ function TaskDetailInner() {
+         </div>
+         {/* 手机端第二行：状态/模型/归档（桌面在首行） */}
+         <div className="flex flex-wrap items-center gap-2 sm:hidden">
+-          <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
++          <StatusBadge domain={terminal || budgetStopped ? "task" : "engine"} value={terminal || budgetStopped ? task.status : engineMode} dot />
+           <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+           <span className="inline-flex">{archiveTrigger}</span>
+         </div>
+@@ -472,7 +527,7 @@ function TaskDetailInner() {
+           <TabsList variant="default" className="min-w-max">
+             {TABS.map((t) => (
+               <TabsTrigger key={t.value} value={t.value}>
+-                {t.label}
++                <span className={t.mod ? MOD_TEXT : undefined}>{t.label}</span>
+                 {t.value === "intercept" && interceptPendingCount > 0 && (
+                   <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 font-semibold text-[10px] text-white leading-none">
+                     {interceptPendingCount > 99 ? "99+" : interceptPendingCount}
+@@ -495,6 +550,9 @@ function TaskDetailInner() {
+         <TabsContent value="graph" className="mt-0">
+           <GraphTab taskId={id} />
+         </TabsContent>
++        <TabsContent value="attack-chain" className="mt-0">
++          <AttackChainTab taskId={id} />
++        </TabsContent>
+         <TabsContent value="broadcast" className="mt-0">
+           <BroadcastTab taskId={id} />
+         </TabsContent>

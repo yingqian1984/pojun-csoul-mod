@@ -1,0 +1,22 @@
+diff --git a/server/server.go b/server/server.go
+index a359a44..00ad5b3 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -775,6 +775,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("POST /api/tasks/{id}/control", s.control)
+ 	mux.HandleFunc("POST /api/tasks/{id}/autopilot", s.taskAutopilot) // 一键自主推进（开关 + 可选恢复）
+ 	mux.HandleFunc("PUT /api/tasks/{id}/llm", s.updateTaskLLMProfiles)
++	mux.HandleFunc("GET /api/tasks/{id}/role-models", s.taskRoleProfilesHandler)
++	mux.HandleFunc("PUT /api/tasks/{id}/role-models", s.taskRoleProfilesHandler)
+ 	mux.HandleFunc("GET /api/tasks/{id}/llm/resolution", s.taskLLMResolutionHandler)
+ 	mux.HandleFunc("POST /api/tasks/{id}/intents/{iid}/control", s.controlIntent)
+ 	mux.HandleFunc("POST /api/tasks/{id}/intents/{iid}/messages", s.sendWorkerMessage)
+@@ -851,6 +853,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("DELETE /api/traffic/all", s.deleteAllTraffic)
+ 	mux.HandleFunc("GET /api/traffic/exchange", s.getTrafficExchange)
+ 	mux.HandleFunc("GET /api/traffic/blob", s.getTrafficBlob)
++	// MITM 中心（Repeater）：/api/mitm/*
++	s.registerMitmRoutes(mux)
+ 	mux.HandleFunc("GET /api/commands", s.pgListCommands)
+ 	mux.HandleFunc("GET /api/commands/stats", s.pgToolStats) // 按工具聚合调用次数
+ 	mux.HandleFunc("GET /api/llm/records", s.pgListLLMRecords)

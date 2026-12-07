@@ -1,0 +1,33 @@
+diff --git a/server/task_llm.go b/server/task_llm.go
+index 8d6085c..92f633a 100644
+--- a/server/task_llm.go
++++ b/server/task_llm.go
+@@ -142,6 +142,16 @@ func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
+ 	r.s.syncTaskLLMState(pt)
+ 	t, _ := r.s.m.Task(r.taskID)
+ 	sel := taskLLMSelection{task: t, revision: pt.LLMChainRevision}
++	// 任务级「按角色选模型」优先于全局 agent 绑定：这是用户在某个任务上显式指定
++	// 的意图，应当压过系统级的默认绑定；profile 失效（被删/无 key）时继续往下
++	// 落，不硬失败。
++	if pid := r.s.taskRoleProfile(r.taskID, r.agentKey); pid > 0 {
++		if prov, cfg, ok := r.s.providerForProfile(pid); ok {
++			sel.profileID = pid
++			sel.provider, sel.retry = prov, cfg.Retry
++			return sel, nil
++		}
++	}
+ 	if prov, cfg, ok := r.s.agentBindingProvider(r.agentKey); ok {
+ 		sel.provider, sel.retry = prov, cfg.Retry
+ 		return sel, nil
+@@ -186,6 +196,11 @@ func (r *taskLLMRuntime) activeCfg() (agent.Config, bool) {
+ 	if err != nil || pt == nil {
+ 		return agent.Config{}, false
+ 	}
++	if pid := r.s.taskRoleProfile(r.taskID, r.agentKey); pid > 0 {
++		if _, cfg, ok := r.s.providerForProfile(pid); ok {
++			return cfg, true
++		}
++	}
+ 	if _, cfg, ok := r.s.agentBindingProvider(r.agentKey); ok {
+ 		return cfg, true
+ 	}

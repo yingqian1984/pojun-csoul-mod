@@ -1,0 +1,15 @@
+diff --git a/web/src/app/(main)/system/intercept/assets/page.tsx b/web/src/app/(main)/system/intercept/assets/page.tsx
+index 73f2624..0edeeda 100644
+--- a/web/src/app/(main)/system/intercept/assets/page.tsx
++++ b/web/src/app/(main)/system/intercept/assets/page.tsx
+@@ -189,8 +189,8 @@ export default function AssetInterceptPage() {
+ 
+       <div className="flex items-center justify-between gap-3">
+         <p className="text-muted-foreground text-xs">
+-          支持全等与模糊匹配的域名 / IP / URL，以及 CIDR 网段；默认内置模糊拦截政府（.gov / .gov.cn）与教育（.edu /
+-          .edu.cn）网站
++          支持全等与模糊匹配的域名 / IP / URL，以及 CIDR 网段；默认内置模糊拦截教育（.edu /
++          .edu.cn）网站（政府站点已放行，如需拦截请自行新增）
+         </p>
+         <Button onClick={openNew} size="sm" className="shrink-0">
+           <PlusIcon className="h-4 w-4" />

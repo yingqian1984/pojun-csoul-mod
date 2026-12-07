@@ -1,0 +1,107 @@
+diff --git a/agent/tools.go b/agent/tools.go
+index e784af6..b01e4c8 100644
+--- a/agent/tools.go
++++ b/agent/tools.go
+@@ -9,6 +9,8 @@ import (
+ 	"regexp"
+ 	"strconv"
+ 	"strings"
++	"sync"
++	"time"
+ 	"unicode/utf8"
+ 
+ 	acperm "github.com/Autumn-27/norma/permission"
+@@ -100,6 +102,11 @@ type ToolSet struct {
+ 	cs     *db.CompanyStore // company store (optional)
+ 	ts     *db.ExplorationStore
+ 	worker string
++	// readCache 是只读图工具的 15s 结果复用窗口（同 task、同 agent、同参数）。
++	// planner 一轮里会反复读同一份态势/节点详情，重复查询既费图查询也把同样的
++	// 内容重复塞进上下文；写操作（writeExpTool）会立刻清空，读不到陈旧图。
++	readCacheMu sync.Mutex
++	readCache   map[string]readCacheEntry
+ 	taskID int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+ 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
+ 	// zero value (all existing ToolSet constructions) means ENABLED — matching the
+@@ -460,11 +467,67 @@ func writeTool(name, desc string, schema map[string]any, run func(context.Contex
+ // and tool handlers run on the harness's own goroutine, so the panic is out of
+ // reach of every recover() in the server and kills the whole process.
+ func (t *ToolSet) readExpTool(name, desc string, schema map[string]any, run func(context.Context, json.RawMessage) (actool.Result, error)) actool.CoreTool {
+-	return readTool(name, desc, schema, t.needExploration(name, run))
++	return readTool(name, desc, schema, t.cachedRead(name, t.needExploration(name, run)))
+ }
+ 
+ func (t *ToolSet) writeExpTool(name, desc string, schema map[string]any, run func(context.Context, json.RawMessage) (actool.Result, error)) actool.CoreTool {
+-	return writeTool(name, desc, schema, t.needExploration(name, run))
++	inner := t.needExploration(name, run)
++	return writeTool(name, desc, schema, func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
++		res, err := inner(ctx, in)
++		// 写操作改变了图（新意图/新事实/新漏洞）：立刻作废只读缓存，
++		// 后续读拿到的是写之后的新图，不会出现「刚上报的漏洞查不到」。
++		t.clearReadCache()
++		return res, err
++	})
++}
++
++// readCacheTTL 是只读图工具的结果复用窗口。取值 15s：足够覆盖 planner 一轮
++// 里对同一份态势的连续读，又短到不会让「worker 刚写了新事实」被明显延迟看到
++// （写操作本身会立刻清空，这个 TTL 只是兜底）。
++const readCacheTTL = 15 * time.Second
++
++// readCacheMaxEntries 限制单个 ToolSet 的缓存条目，超过就整体作废——这是一层
++// 廉价的近似 LRU，避免长任务把内存耗在历史查询结果上。
++const readCacheMaxEntries = 64
++
++type readCacheEntry struct {
++	at  time.Time
++	res actool.Result
++}
++
++// cachedRead 把只读工具的「同参数重复调用」合并成一次。key 用工具名 + 原始参数
++// 字节，天然区分不同参数；缓存挂在 ToolSet 上，一个 ToolSet 对应一个任务里的
++// 一个 agent，所以「同任务、同 Agent」的隔离不需要额外的键。
++func (t *ToolSet) cachedRead(name string, fn func(context.Context, json.RawMessage) (actool.Result, error)) func(context.Context, json.RawMessage) (actool.Result, error) {
++	return func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
++		key := name + "\x00" + string(in)
++		now := time.Now()
++		t.readCacheMu.Lock()
++		if e, ok := t.readCache[key]; ok && now.Sub(e.at) < readCacheTTL {
++			t.readCacheMu.Unlock()
++			return e.res, nil
++		}
++		t.readCacheMu.Unlock()
++
++		res, err := fn(ctx, in)
++		if err != nil {
++			return res, err
++		}
++		t.readCacheMu.Lock()
++		if t.readCache == nil || len(t.readCache) >= readCacheMaxEntries {
++			t.readCache = make(map[string]readCacheEntry, readCacheMaxEntries)
++		}
++		t.readCache[key] = readCacheEntry{at: now, res: res}
++		t.readCacheMu.Unlock()
++		return res, nil
++	}
++}
++
++// clearReadCache 作废本 ToolSet 的全部只读缓存。
++func (t *ToolSet) clearReadCache() {
++	t.readCacheMu.Lock()
++	t.readCache = nil
++	t.readCacheMu.Unlock()
+ }
+ 
+ // needExploration wraps a handler so it only runs with an exploration store.
+@@ -2975,8 +3038,9 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
+ 		t.authRequest(),
+ 		// diff_responses：对比两个响应的结构性差异（越权/可枚举/状态机三类的共同基础）。
+ 		t.diffResponses(),
+-		// api_contract：读目标暴露的 API 契约文件，拿到比爬虫更准的接口清单。
+-		t.apiContractTool(),
++		// api_contract 已从 planner 移除（v0.4.70-mod.2 规划降本）：它本质是抓取
++		// 目标页面/契约文件，抓到的内容会整段进 planner 上下文。接口清单由 worker
++		// 抓取后写成 fact，planner 读事实即可。
+ 		// search_recent_critical：按【时间】查最近披露的高危漏洞（不需先知道组件名/CVE 号）。
+ 		t.searchRecentCritical(),
+ 	}

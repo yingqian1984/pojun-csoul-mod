@@ -1,0 +1,119 @@
+diff --git a/web/src/app/(main)/function/tasks/page.tsx b/web/src/app/(main)/function/tasks/page.tsx
+index 73ed916..126183f 100644
+--- a/web/src/app/(main)/function/tasks/page.tsx
++++ b/web/src/app/(main)/function/tasks/page.tsx
+@@ -120,6 +120,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+ import { Textarea } from "@/components/ui/textarea";
+ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+ import { api } from "@/lib/api";
++import { MOD_BADGE, MOD_TEXT } from "@/lib/mod-mark";
+ import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
+ import { type SortDirection, useStoredSortPreference } from "@/lib/sort-preference";
+ import type {
+@@ -255,6 +256,17 @@ const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
+   { value: "done", label: "已完成" },
+   { value: "failed", label: "失败" },
+   { value: "timeout", label: "已超时" },
++  { value: "budget_exhausted", label: "预算耗尽" },
++];
++
++// 按角色选模型（v0.4.70-mod.2）：角色名直接复用 agent key，未选 = 跟随任务模型链。
++const TASK_ROLES: { value: string; label: string }[] = [
++  { value: "goals", label: "目标拆解" },
++  { value: "planner", label: "规划" },
++  { value: "worker", label: "执行" },
++  { value: "mainagent", label: "主 Agent" },
++  { value: "reporter", label: "报告撰写" },
++  { value: "retest", label: "复测" },
+ ];
+ 
+ // Select 不接受空字符串 value,所以「无分类」在筛选器、新建表单和批量移动里
+@@ -3286,6 +3298,10 @@ function CreateTaskSheet({
+   const [llmProfileIDs, setLLMProfileIDs] = React.useState<string[]>([]);
+   const [creating, setCreating] = React.useState(false);
+   const [timeoutMin, setTimeoutMin] = React.useState(""); // 任务级超时(分钟);空/0 = 不限时
++  // Token 预算（M = 100 万 Token）；空/0 = 不限。达到预算后任务转 budget_exhausted 并停止。
++  const [tokenBudgetM, setTokenBudgetM] = React.useState("");
++  // 按角色选模型：role -> profile id（空串 = 跟随任务模型链）。
++  const [roleModels, setRoleModels] = React.useState<Record<string, string>>({});
+   const [heartbeatMin, setHeartbeatMin] = React.useState("10"); // planner 心跳(分钟);默认10,下限10(与后端一致)
+   const [seedFirstIntent, setSeedFirstIntent] = React.useState(false); // 创建时下发种子意图,worker 免等首轮 planner 直接开跑;默认关闭,走标准先规划再执行
+   const [coverageEnabled, setCoverageEnabled] = React.useState(true); // 资产覆盖度功能;默认开。关闭=不计算/展示覆盖度、不累积范围、隐藏范围类工具(company 关联不受影响)
+@@ -3358,7 +3374,7 @@ function CreateTaskSheet({
+     try {
+       const timeoutSec = Math.max(0, Math.floor(Number(timeoutMin) || 0)) * 60;
+       const heartbeatSec = Math.max(10, Math.floor(Number(heartbeatMin) || 10)) * 60; // 下限 10min，与后端归一一致
+-      await api.createTask({
++      const created = await api.createTask({
+         name: name.trim(),
+         categoryId: categoryID,
+         description: description.trim(),
+@@ -3461,7 +3477,7 @@ function CreateTaskSheet({
+               <FieldDescription>可选，单个分类；用于任务列表筛选和归档，不影响 Agent 执行。</FieldDescription>
+             </Field>
+             <div className="grid gap-2">
+-              <Label htmlFor="description">描述</Label>
++              <Label htmlFor="description">测试背景</Label>
+               <Textarea
+                 id="description"
+                 className="min-h-32"
+@@ -3500,7 +3516,7 @@ function CreateTaskSheet({
+               <Textarea
+                 id="goal"
+                 className="min-h-32"
+-                placeholder="要达成什么，例如：拿下后台管理权限、获取服务器权限"
++                placeholder="这里填写要达成的目标，例如：拿下后台管理权限、获取服务器权限"
+                 value={goal}
+                 onChange={(e) => setGoal(e.target.value)}
+               />
+@@ -3636,7 +3652,7 @@ function CreateTaskSheet({
+               <CollapsibleTrigger className="group flex w-full items-center gap-2 border-t pt-4 font-medium text-sm">
+                 <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+                 高级设置
+-                <span className="ml-auto font-normal text-muted-foreground text-xs">超时 · 心跳 · 首个意图</span>
++                <span className="ml-auto font-normal text-muted-foreground text-xs">超时 · 预算 · 心跳 · 首个意图</span>
+               </CollapsibleTrigger>
+               <CollapsibleContent className="grid gap-5 pt-5">
+                 <div className="grid gap-2">
+@@ -3684,6 +3700,41 @@ function CreateTaskSheet({
+                     接手判定/补充。CTF 等常一个 work 直接解决的场景推荐开启；关闭则走标准的先规划再执行。
+                   </p>
+                 </div>
++                <div className="grid gap-2">
++                  <Label className={MOD_TEXT}>
++                    按角色选模型（可选）<span className={MOD_BADGE}>二开</span>
++                  </Label>
++                  <p className="text-muted-foreground text-xs">
++                    给不同角色单独指定 LLM 渠道与模型，例如：执行用 GLM、目标拆解用 DeepSeek、规划用 MiniMax。
++                    未选的角色跟随上面的「LLM 配置链」，不影响已有任务。
++                  </p>
++                  <div className="grid gap-2 sm:grid-cols-2">
++                    {TASK_ROLES.map((r) => (
++                      <label key={r.value} className="flex items-center gap-2 text-xs">
++                        <span className="w-16 shrink-0 text-muted-foreground">{r.label}</span>
++                        <select
++                          className="h-8 w-full rounded-md border bg-background px-2 text-xs"
++                          value={roleModels[r.value] ?? ""}
++                          onChange={(e) =>
++                            setRoleModels((prev) => {
++                              const next = { ...prev };
++                              if (e.target.value) next[r.value] = e.target.value;
++                              else delete next[r.value];
++                              return next;
++                            })
++                          }
++                        >
++                          <option value="">跟随任务链</option>
++                          {profiles.map((p) => (
++                            <option key={p.id} value={p.id}>
++                              {p.name || p.model}
++                            </option>
++                          ))}
++                        </select>
++                      </label>
++                    ))}
++                  </div>
++                </div>
+                 <div className="grid gap-2">
+                   <label htmlFor="coverage-enabled" className="flex items-center gap-2 text-sm">
+                     <Checkbox

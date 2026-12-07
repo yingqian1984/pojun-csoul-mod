@@ -1,0 +1,21 @@
+diff --git a/web/src/app/(main)/_components/sidebar/app-sidebar.tsx b/web/src/app/(main)/_components/sidebar/app-sidebar.tsx
+index 0b18a9e..50a2263 100644
+--- a/web/src/app/(main)/_components/sidebar/app-sidebar.tsx
++++ b/web/src/app/(main)/_components/sidebar/app-sidebar.tsx
+@@ -21,7 +21,6 @@ import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
+ import { NavMain } from "./nav-main";
+ import { NavUser } from "./nav-user";
+ 
+-
+ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+   const currentUser = useCurrentUser();
+   const { sidebarVariant, sidebarCollapsible, isSynced } = usePreferencesStore(
+@@ -43,7 +42,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+             <SidebarMenuButton asChild>
+               <Link prefetch={false} href="/function/tasks">
+                 {/* eslint-disable-next-line @next/next/no-img-element */}
+-                <img src="/logo.png" alt="POJUN" width={40} height={40} className="shrink-0" />
++                <img src="/logo.jpg" alt="赤血龙骧" width={40} height={40} className="shrink-0 rounded object-cover" />
+                 <span className="font-semibold text-base">{APP_CONFIG.name}</span>
+               </Link>
+             </SidebarMenuButton>

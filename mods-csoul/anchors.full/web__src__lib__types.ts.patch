@@ -1,0 +1,30 @@
+diff --git a/web/src/lib/types.ts b/web/src/lib/types.ts
+index 0e61e34..c11e4d5 100644
+--- a/web/src/lib/types.ts
++++ b/web/src/lib/types.ts
+@@ -1,7 +1,15 @@
+ // POJUN domain model — types used across the UI.
+ // Derived from the functional spec (section 7: 关键数据形状).
+ 
+-export type TaskStatus = "created" | "queued" | "running" | "paused" | "done" | "failed" | "timeout";
++export type TaskStatus =
++  | "created"
++  | "queued"
++  | "running"
++  | "paused"
++  | "done"
++  | "failed"
++  | "timeout"
++  | "budget_exhausted"; // 预算耗尽：可恢复，调大预算后可重启
+ export type EngineMode = "exploring" | "paused" | "stalled" | "idle";
+ 
+ export interface Task {
+@@ -31,6 +39,8 @@ export interface Task {
+   goals_met?: number;
+   engine_mode?: EngineMode;
+   tokens?: TokenTotal; // whole-task token consumption
++  token_budget_m?: number; // 任务 Token 预算（M=100万 Token）;0/缺省=不限
++  token_budget_used?: number; // 已用（输入+输出+缓存读+缓存写）
+   llm_profile_id?: number; // LLM profile used; absent = default profile
+   llm_profile_ids?: number[]; // ordered task-level failover chain
+   active_llm_profile_id?: number; // profile used by the next LLM call
