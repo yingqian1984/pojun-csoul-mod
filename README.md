@@ -36,14 +36,18 @@ cd /tmp/pojun && git checkout <目标 tag>
 - `--profile full`：额外包含 Token 预算与漏洞合并（仅适用于 v0.4.101 之前的上游）
 
 交给其他 AI 执行时，见 `AGENT_TASK.md` 与 `PROMPT.txt`。
+**要继续在这个基础上开发新功能**，见 `MOD_WORKFLOW.md`（含回写规则与 `sync-layer.sh` 用法）。
 
 ## 目录
 
 ```
-mods-csoul/      补丁层（anchors.* / files.* / apply.sh / verify.sh / MODS.md）
-reference/       被改文件的「改后完整内容」+ 基线 commit，解冲突时对照
-AGENT_TASK.md    给执行方 AI 的任务书
-PROMPT.txt       随包发送的提示词
+mods-csoul/        补丁层（anchors.* / files.* / apply.sh / verify.sh / MODS.md）
+reference/         被改文件的「改后完整内容」+ 基线 commit，解冲突时对照
+sync-layer.sh      改完代码后回写补丁层（避免下次重放丢改动）
+MOD_WORKFLOW.md    继续二开的操作规程（铁律 / 流程 / 常见坑）
+AGENT_TASK.md      给执行方 AI 的任务书（应用 + 冲突解法 + 冒烟）
+PROMPT.txt         随包发送的提示词
+.github/workflows/layer-check.yml   每次 push 自动拉上游最新 tag 跑 dry-run
 ```
 
 ## 许可与来源

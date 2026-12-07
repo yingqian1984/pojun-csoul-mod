@@ -1,0 +1,96 @@
+name: layer-check
+
+# 目的：每次推送 + 每周一，自动拉上游最新 tag，跑二开层的 dry-run，
+# 把「能贴多少、冲突几个」写进 Job Summary。层一旦腐化立刻可见。
+# 注意：冲突是预期内的（上游持续重构），所以本工作流不失败，只报告。
+
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 1 * * 1" # 每周一 01:00 UTC = 09:00 北京时间
+
+permissions:
+  contents: read
+
+concurrency:
+  group: layer-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 取上游最新 tag
+        id: upstream
+        run: |
+          tag=$(git ls-remote --tags --refs --sort=-v:refname https://github.com/chu0119/Pojun.git \
+                | head -n1 | sed 's|.*refs/tags/||')
+          if [ -z "$tag" ]; then
+            echo "无法获取上游 tag" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "上游最新 tag: $tag"
+
+      - name: 浅克隆上游
+        run: |
+          git clone --depth 1 --branch "${{ steps.upstream.outputs.tag }}" \
+            https://github.com/chu0119/Pojun.git /tmp/pojun
+
+      - name: lean 档 dry-run
+        run: |
+          set +e
+          bash mods-csoul/apply.sh /tmp/pojun --profile lean --dry-run > lean.log 2>&1
+          echo "exit=$?" >> lean.log
+
+      - name: full 档 dry-run
+        run: |
+          set +e
+          bash mods-csoul/apply.sh /tmp/pojun --profile full --dry-run > full.log 2>&1
+          echo "exit=$?" >> full.log
+
+      - name: 汇总到 Job Summary
+        run: |
+          {
+            echo "## 二开层健康检查"
+            echo
+            echo "- 上游 tag：\`${{ steps.upstream.outputs.tag }}\`"
+            echo "- 仓库：\`${{ github.sha }}\`"
+            echo
+            for p in lean full; do
+              ok=$(grep -cE '^ +ok +' "$p.log" || true)
+              bad=$(grep -c 'CONFLICT' "$p.log" || true)
+              echo "### $p"
+              echo
+              echo "| 自动应用 | 需人工 |"
+              echo "|---|---|"
+              echo "| $ok | $bad |"
+              echo
+              if [ "$bad" -gt 0 ]; then
+                echo "需人工的补丁："
+                echo '```'
+                grep 'CONFLICT' "$p.log" | sed 's/^ *//' || true
+                echo '```'
+              fi
+              echo
+            done
+            echo "<details><summary>lean 原始输出</summary>"
+            echo
+            echo '```'
+            tail -n 60 lean.log
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layer-check-logs
+          path: |
+            lean.log
+            full.log
+          retention-days: 14
